@@ -1,0 +1,38 @@
+// 全局设计变量：统一使用 CSS 自定义属性，便于主题切换与暗黑模式
+// 文字/背景/边框等颜色直接复用 Element Plus 的变量，暗黑模式下会自动跟随
+:root {
+  // 品牌色（与 element.scss 中的 --el-color-primary 保持一致）
+  --app-primary-color: #6366f1;
+
+  // 文字
+  --app-text-primary: var(--el-text-color-primary);
+  --app-text-regular: var(--el-text-color-regular);
+  --app-text-secondary: var(--el-text-color-secondary);
+  --app-text-placeholder: var(--el-text-color-placeholder);
+
+  // 背景 / 边框
+  --app-bg-page: var(--el-bg-color-page);
+  --app-bg-card: var(--el-bg-color);
+  --app-bg-hover: var(--el-fill-color-light);
+  --app-border-color: var(--el-border-color-lighter);
+  --app-shadow: var(--el-box-shadow-light);
+
+  // 布局尺寸
+  --navbar-height: 50px;
+  --tagsview-height: 34px;
+  --sidebar-width: 210px;
+  --sidebar-collapsed-width: 64px;
+
+  // 侧边栏（深色，不随暗黑模式变化）
+  --sidebar-bg: #1e2438;
+  --sidebar-logo-bg: #181d2e;
+  --sidebar-text: #aab3c8;
+  --sidebar-active-text: #ffffff;
+  --sidebar-hover-bg: rgb(255 255 255 / 6%);
+
+  // 动画
+  --app-transition-duration: 0.3s;
+}
+
+// 移动端断点（JS 侧见 src/stores/modules/app.ts 的 MOBILE_WIDTH）
+$breakpoint-mobile: 768px;

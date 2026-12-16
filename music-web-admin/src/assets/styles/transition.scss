@@ -1,0 +1,17 @@
+// 路由切换过渡动画：在 layouts/components/AppMain.vue 中使用 <Transition name="fade-transform">
+.fade-transform-enter-active,
+.fade-transform-leave-active {
+  transition:
+    opacity var(--app-transition-duration) ease,
+    transform var(--app-transition-duration) ease;
+}
+
+.fade-transform-enter-from {
+  opacity: 0;
+  transform: translateX(-16px);
+}
+
+.fade-transform-leave-to {
+  opacity: 0;
+  transform: translateX(16px);
+}

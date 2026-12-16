@@ -1,0 +1,126 @@
+@use './variables.scss' as *;
+@use './element.scss';
+@use './transition.scss';
+@use './layout.scss';
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', Arial, sans-serif;
+  font-size: 14px;
+  color: var(--app-text-primary);
+  background-color: var(--app-bg-page);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  text-decoration: none;
+  color: inherit;
+}
+
+// ---------- 通用工具类 ----------
+// 页面根容器
+.app-container {
+  min-height: 100%;
+}
+
+// 带标题的卡片：页面的查询区、表格区统一使用
+.page-card {
+  margin-bottom: 16px;
+  border: none;
+  box-shadow: var(--app-shadow);
+
+  &:last-child {
+    margin-bottom: 0;
+  }
+
+  .el-card__header {
+    padding: 12px 16px;
+    font-weight: 600;
+  }
+
+  .el-card__body {
+    padding: 16px;
+  }
+}
+
+.flex-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.flex-center {
+  display: flex;
+  align-items: center;
+}
+
+.ml-8 {
+  margin-left: 8px;
+}
+
+.ml-12 {
+  margin-left: 12px;
+}
+
+.mb-12 {
+  margin-bottom: 12px;
+}
+
+.mb-16 {
+  margin-bottom: 16px;
+}
+
+.text-secondary {
+  color: var(--app-text-secondary);
+}
+
+.text-warning {
+  color: var(--el-color-warning);
+}
+
+.text-danger {
+  color: var(--el-color-danger);
+}
+
+// 文字省略
+.ellipsis {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+// ---------- 覆盖第三方样式 ----------
+// 顶部进度条
+#nprogress .bar {
+  background: var(--app-primary-color) !important;
+  height: 3px !important;
+}
+
+#nprogress .peg {
+  box-shadow:
+    0 0 10px var(--app-primary-color),
+    0 0 5px var(--app-primary-color) !important;
+}
+
+// 滚动条
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--el-border-color-darker);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}

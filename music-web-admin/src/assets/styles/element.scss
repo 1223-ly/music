@@ -1,0 +1,15 @@
+// Element Plus 主题覆盖：通过 CSS 变量实现，无需重新编译 SCSS，运行时也可切换
+// 修改主题色时，light-3/5/7/8/9 与 dark-2 需要一起调整
+// （light-N 表示混入 N0% 白色，dark-2 表示混入 20% 黑色）
+:root {
+  --el-color-primary: #6366f1;
+  --el-color-primary-light-3: #9294f5;
+  --el-color-primary-light-5: #b1b3f8;
+  --el-color-primary-light-7: #d0d1fa;
+  --el-color-primary-light-8: #e0e0fc;
+  --el-color-primary-light-9: #efeffe;
+  --el-color-primary-dark-2: #4f52c1;
+
+  --el-border-radius-base: 6px;
+  --el-font-size-base: 14px;
+}

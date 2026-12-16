@@ -1,0 +1,140 @@
+// 整体布局：侧边栏 + 头部 + 页签 + 主内容区
+.app-wrapper {
+  position: relative;
+  height: 100%;
+  width: 100%;
+}
+
+.app-sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1002;
+  width: var(--sidebar-width);
+  height: 100%;
+  background: var(--sidebar-bg);
+  transition: width var(--app-transition-duration);
+  overflow: hidden;
+}
+
+.app-main-container {
+  position: relative;
+  min-height: 100%;
+  // 头部（导航栏 + 页签）为固定定位、不占据文档流，这里用等高内边距为其让位，避免遮挡页面内容
+  padding-top: calc(var(--navbar-height) + var(--tagsview-height));
+  margin-left: var(--sidebar-width);
+  transition: margin-left var(--app-transition-duration);
+}
+
+// 侧边栏收起
+.app-wrapper--collapsed {
+  .app-sidebar {
+    width: var(--sidebar-collapsed-width);
+  }
+
+  .app-main-container {
+    margin-left: var(--sidebar-collapsed-width);
+  }
+}
+
+.app-fixed-header {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 1001;
+  width: calc(100% - var(--sidebar-width));
+  transition: width var(--app-transition-duration);
+}
+
+.app-wrapper--collapsed .app-fixed-header {
+  width: calc(100% - var(--sidebar-collapsed-width));
+}
+
+.app-main {
+  min-height: calc(100vh - var(--navbar-height) - var(--tagsview-height));
+  padding: 16px;
+}
+
+// 移动端：侧边栏以抽屉形式展示
+.app-wrapper--mobile {
+  .app-sidebar {
+    width: var(--sidebar-width) !important;
+    transform: translateX(-100%);
+    transition: transform var(--app-transition-duration);
+  }
+
+  .app-main-container,
+  .app-fixed-header {
+    margin-left: 0 !important;
+    width: 100% !important;
+  }
+
+  &.app-wrapper--mobile-opened .app-sidebar {
+    transform: translateX(0);
+  }
+}
+
+.app-sidebar-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1001;
+  background: rgb(0 0 0 / 40%);
+}
+
+// 侧边栏菜单：el-menu 在深色背景下需要覆盖部分变量
+.app-sidebar .el-menu {
+  width: 100%;
+  border-right: none;
+  background-color: transparent;
+
+  &:not(.el-menu--collapse) {
+    width: var(--sidebar-width);
+  }
+}
+
+.app-sidebar-menu .el-menu-item,
+.app-sidebar-menu .el-sub-menu__title {
+  height: 48px;
+  line-height: 48px;
+  color: var(--sidebar-text);
+
+  &:hover {
+    background-color: var(--sidebar-hover-bg);
+    color: var(--sidebar-active-text);
+  }
+
+  .el-icon {
+    color: var(--sidebar-text);
+    font-size: 18px;
+  }
+}
+
+.app-sidebar-menu .el-menu-item.is-active {
+  background-color: var(--app-primary-color);
+  color: var(--sidebar-active-text);
+
+  .el-icon {
+    color: var(--sidebar-active-text);
+  }
+}
+
+.app-sidebar-menu .el-sub-menu .el-menu {
+  background-color: rgb(0 0 0 / 14%);
+}
+
+// 收起态下，悬浮子菜单的弹出层
+.app-sidebar-menu-popup .el-menu {
+  background-color: var(--sidebar-bg);
+
+  .el-menu-item,
+  .el-sub-menu__title {
+    height: 44px;
+    line-height: 44px;
+    color: var(--sidebar-text);
+
+    &:hover {
+      background-color: var(--sidebar-hover-bg);
+      color: var(--sidebar-active-text);
+    }
+  }
+}
