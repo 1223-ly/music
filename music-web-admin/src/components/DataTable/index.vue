@@ -10,6 +10,7 @@
       :data="rows"
       :row-key="rowKey"
       :height="height"
+      :row-class-name="rowClassName"
       border
       stripe
       @sort-change="handleSortChange"
@@ -88,6 +89,8 @@ const props = withDefaults(
     immediate?: boolean
     /** 表格高度（固定高度时表头吸顶） */
     height?: number | string
+    /** 行类名（透传 el-table 的 row-class-name，用于行级高亮等场景） */
+    rowClassName?: string | ((data: { row: TableRow; rowIndex: number }) => string)
   }>(),
   {
     params: () => ({}),
@@ -95,6 +98,7 @@ const props = withDefaults(
     selection: false,
     immediate: true,
     height: undefined,
+    rowClassName: undefined,
   },
 )
 

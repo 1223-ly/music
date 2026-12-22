@@ -30,6 +30,8 @@ export interface MockRole {
   sort: number
   status: number
   dataScope: number
+  /** 指定范围（dataScope=5）时的可见部门 id 集合 */
+  deptIds?: number[]
   remark: string
   menuIds: number[]
   createTime: string
@@ -75,6 +77,119 @@ export const menus: MockMenu[] = [
     type: 'menu',
     visible: true,
     keepAlive: true,
+  },
+  {
+    // 数据分析：多页分析模块（一级目录）
+    id: 500,
+    parentId: 0,
+    name: 'Analytics',
+    path: '/analytics',
+    title: '数据分析',
+    icon: 'TrendCharts',
+    sort: 2,
+    type: 'directory',
+    visible: true,
+    keepAlive: false,
+  },
+  {
+    id: 510,
+    parentId: 500,
+    name: 'AnalyticsFunnel',
+    path: 'funnel',
+    component: 'analytics/funnel/index',
+    title: '转化漏斗',
+    icon: 'Filter',
+    sort: 1,
+    type: 'menu',
+    visible: true,
+    keepAlive: true,
+  },
+  {
+    id: 511,
+    parentId: 510,
+    name: 'AnalyticsFunnelExport',
+    title: '导出漏斗报表',
+    sort: 1,
+    type: 'button',
+    permission: 'analytics:export',
+    visible: true,
+    keepAlive: false,
+  },
+  {
+    id: 520,
+    parentId: 500,
+    name: 'AnalyticsPlay',
+    path: 'play',
+    component: 'analytics/play/index',
+    title: '播放分析',
+    icon: 'Histogram',
+    sort: 2,
+    type: 'menu',
+    visible: true,
+    keepAlive: true,
+  },
+  {
+    id: 530,
+    parentId: 500,
+    name: 'AnalyticsUser',
+    path: 'user',
+    component: 'analytics/user/index',
+    title: '用户分析',
+    icon: 'User',
+    sort: 3,
+    type: 'menu',
+    visible: true,
+    keepAlive: true,
+  },
+  {
+    id: 540,
+    parentId: 500,
+    name: 'AnalyticsRetention',
+    path: 'retention',
+    component: 'analytics/retention/index',
+    title: '留存分析',
+    icon: 'DataLine',
+    sort: 4,
+    type: 'menu',
+    visible: true,
+    keepAlive: true,
+  },
+  {
+    id: 550,
+    parentId: 500,
+    name: 'AnalyticsQuality',
+    path: 'quality',
+    component: 'analytics/quality/index',
+    title: '数据质量监控',
+    icon: 'Warning',
+    sort: 5,
+    type: 'menu',
+    visible: true,
+    keepAlive: true,
+  },
+  {
+    id: 240,
+    parentId: 200,
+    name: 'SystemAudit',
+    path: 'audit',
+    component: 'system/audit/index',
+    title: '操作日志',
+    icon: 'Document',
+    sort: 4,
+    type: 'menu',
+    visible: true,
+    keepAlive: true,
+  },
+  {
+    id: 241,
+    parentId: 240,
+    name: 'SystemAuditExport',
+    title: '导出日志',
+    sort: 1,
+    type: 'button',
+    permission: 'system:audit:export',
+    visible: true,
+    keepAlive: false,
   },
   {
     id: 200,
@@ -223,6 +338,32 @@ export const menus: MockMenu[] = [
     sort: 3,
     type: 'button',
     permission: 'system:menu:remove',
+    visible: true,
+    keepAlive: false,
+  },
+  {
+    // 系统配置：基础参数 + 运行配置（登录安全策略在此维护），仅 admin 分配
+    // 菜单 id 240/241 已被操作日志占用，配置使用 242/243
+    id: 242,
+    parentId: 200,
+    name: 'SystemConfig',
+    path: 'config',
+    component: 'system/config/index',
+    title: '系统配置',
+    icon: 'Operation',
+    sort: 5,
+    type: 'menu',
+    visible: true,
+    keepAlive: true,
+  },
+  {
+    id: 243,
+    parentId: 242,
+    name: 'SystemConfigEdit',
+    title: '修改系统配置',
+    sort: 1,
+    type: 'button',
+    permission: 'system:config:edit',
     visible: true,
     keepAlive: false,
   },
@@ -419,7 +560,8 @@ export const menus: MockMenu[] = [
 // ---------- 角色 ----------
 const allMenuIds = [
   100, 200, 210, 211, 212, 213, 220, 221, 222, 223, 230, 231, 232, 233, 250, 251, 252, 253, 254,
-  255, 300, 350, 360, 370, 380, 390, 400, 420,
+  255, 300, 350, 360, 370, 380, 390, 400, 420, 500, 510, 511, 520, 530, 540, 550, 240, 241, 242,
+  243,
 ]
 
 export const roles: MockRole[] = [
@@ -442,7 +584,8 @@ export const roles: MockRole[] = [
     status: 1,
     dataScope: 3,
     remark: '可查看用户，无增删改权限',
-    menuIds: [100, 210, 250, 251, 252, 253, 254, 255, 300, 350, 360, 370, 380, 390, 400, 420],
+    // 数据分析：各分析页仅可查看（510/520/530/540/550）；导出（analytics:export）未分配，按钮级权限演示
+    menuIds: [100, 210, 250, 251, 252, 253, 254, 255, 300, 350, 360, 370, 380, 390, 400, 420, 510, 520, 530, 540, 550],
     createTime: '2026-01-02 10:00:00',
   },
 ]
@@ -1023,6 +1166,40 @@ export const userOpLogs: Array<{
 ]
 
 let nextUserOpLogId = userOpLogs.length + 1
+
+// ---------- 系统配置 ----------
+// 值统一字符串承载（开关 '0'/'1'）；元信息（分组/名称/类型）在 handlers.ts 的 CONFIG_DEFS 定义
+export const systemConfig: Record<string, string> = {
+  'site.name': 'MusicAI 智能音乐平台',
+  'site.title': 'MusicAI 管理后台',
+  'site.description': '音乐智能推荐平台的管理端',
+  'upload.maxSize': '200',
+  'upload.chunkThreshold': '5',
+  'upload.allowTypes': 'mp3,flac,wav,jpg,png',
+  'maintain.enabled': '0',
+  'maintain.notice': '系统升级中，预计 30 分钟后恢复',
+  'security.tokenExpireHours': '24',
+  'security.maxLoginFails': '5',
+  'security.lockMinutes': '30',
+}
+
+/** 配置变更记录：保存配置时逐键生成（谁/何时/前后值），供变更记录 Tab 检索 */
+export interface MockConfigChange {
+  id: number
+  operator: string
+  key: string
+  label: string
+  oldValue: string
+  newValue: string
+  time: string
+}
+
+export const configChanges: MockConfigChange[] = []
+let nextConfigChangeId = 1
+
+export function addConfigChange(entry: Omit<MockConfigChange, 'id'>): void {
+  configChanges.unshift({ id: nextConfigChangeId++, ...entry })
+}
 
 /** 追加一条用户域操作日志（敏感操作留痕） */
 export function addUserOpLog(entry: {

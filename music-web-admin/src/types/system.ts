@@ -61,6 +61,8 @@ export interface SysRole {
   status: StatusType
   /** 数据范围权限 */
   dataScope: DataScope
+  /** 指定范围（dataScope=自定义）时的可见部门 id 集合 */
+  deptIds?: number[]
   remark?: string
   /** 角色关联的菜单/按钮 id（含半选的父级） */
   menuIds: number[]
@@ -74,6 +76,8 @@ export interface SysRoleForm {
   sort: number
   status: StatusType
   dataScope: DataScope
+  /** 指定范围（dataScope=自定义）时的可见部门 id 集合 */
+  deptIds?: number[]
   remark?: string
   menuIds: number[]
 }
@@ -120,4 +124,38 @@ export interface SysMenuForm {
   visible: boolean
   keepAlive: boolean
   activeMenu?: string
+}
+
+// ---------- 系统配置 ----------
+
+/** 配置项控件类型：文本 / 数字 / 开关 / 多行文本 */
+export type SysConfigItemType = 'text' | 'number' | 'switch' | 'textarea'
+
+/** 单条配置项：后端下发元信息（键/名称/类型/备注）与当前值 */
+export interface SysConfigItem {
+  key: string
+  label: string
+  /** 值统一以字符串承载（开关 '0'/'1'），前端按 type 转换渲染 */
+  value: string
+  type: SysConfigItemType
+  /** 单位或补充说明（如 MB、分钟） */
+  remark?: string
+}
+
+/** 配置分组（页签） */
+export interface SysConfigGroup {
+  key: string
+  label: string
+  items: SysConfigItem[]
+}
+
+/** 配置变更记录（谁/何时/改了什么：前后值），保存配置时由后端生成 */
+export interface SysConfigChange {
+  id: number
+  operator: string
+  key: string
+  label: string
+  oldValue: string
+  newValue: string
+  time: string
 }

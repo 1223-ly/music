@@ -25,13 +25,15 @@ export interface UserInfo {
   createTime?: string
 }
 
-/** 当前登录用户：基本信息 + 权限标识 + 角色 */
+/** 当前登录用户：基本信息 + 权限标识 + 角色 + 数据范围 */
 export interface UserProfile {
   user: UserInfo
   /** 权限标识，如 ['system:user:list', 'system:user:add']；超级管理员为 ['*'] */
   permissions: string[]
   /** 角色编码，如 ['admin'] */
   roles: string[]
+  /** 数据范围（与 SysRole.dataScope 同枚举）：多角色取最宽松；前端仅用于展示提示，过滤由后端完成 */
+  dataScope: number
 }
 
 export interface ChangePasswordParams {

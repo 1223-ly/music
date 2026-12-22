@@ -13,6 +13,7 @@ import {
   Document,
   Files,
   Film,
+  Filter,
   Folder,
   Headset,
   Histogram,
@@ -36,6 +37,7 @@ import {
   User,
   UserFilled,
   VideoPlay,
+  Warning,
 } from '@element-plus/icons-vue'
 import type { Component } from 'vue'
 
@@ -48,6 +50,7 @@ export const iconComponents = {
   Document,
   Files,
   Film,
+  Filter,
   Folder,
   Headset,
   Histogram,
@@ -71,6 +74,7 @@ export const iconComponents = {
   User,
   UserFilled,
   VideoPlay,
+  Warning,
 } satisfies Record<string, Component>
 
 export type IconName = keyof typeof iconComponents

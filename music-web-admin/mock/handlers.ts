@@ -6,6 +6,9 @@ import {
   appeals,
   banRecords,
   chunkMap,
+  addConfigChange,
+  configChanges,
+  systemConfig,
   fileNames,
   mergedFiles,
   menus,
@@ -81,6 +84,17 @@ import type {
   ReportRecord as CommentReportRecord,
   SensitiveWord,
 } from '../src/views/comment/types'
+import type {
+  FunnelSourcePage,
+  FunnelUserGroup,
+  PlayDistributionDimension,
+  PlayGranularity,
+} from '../src/views/analytics/types'
+import { buildFunnelOverview } from '../src/views/analytics/funnel/mock'
+import { buildPlayDistribution, buildPlayHeatmap, buildPlayTrend } from '../src/views/analytics/play/mock'
+import { buildSegmentCompare, buildSegmentTrend, buildUserProfile } from '../src/views/analytics/user/mock'
+import { buildRetentionCurve, buildRetentionMatrix, buildRetentionSummary } from '../src/views/analytics/retention/mock'
+import { buildQualityIssues, buildQualityOverview, buildQualityTrend } from '../src/views/analytics/quality/mock'
 
 // ===== 推荐管理模块（数据源：src/views/recommend/mock.ts） =====
 // 注意：comment/mock.ts 也导出同名 operationRecords，此处必须用别名避免绑定冲突
@@ -413,6 +427,28 @@ function permissionsOf(user: MockUser): string[] {
 
 function hasPermission(user: MockUser, permission: string): boolean {
   return permissionsOf(user).some((item) => item === '*' || item === permission)
+}
+
+/**
+ * 数据范围：任一角色为"全部数据"即全部；否则取最宽松的限定范围
+ * （1 全部 < 2 本部门及以下 < 3 本部门 < 4 仅本人 < 5 指定范围，数值越小越宽松）
+ */
+function dataScopeOf(user: MockUser): number {
+  const scopes = user.roleCodes.map(
+    (code) => roles.find((role) => role.code === code)?.dataScope ?? 4,
+  )
+  if (scopes.includes(1)) return 1
+  return scopes.length > 0 ? Math.min(...scopes) : 4
+}
+
+/** 日志动作 -> 业务模块（与前端 AUDIT_MODULE_OPTIONS 的筛选项保持一致） */
+function auditModuleOf(action: string): string {
+  if (action.includes('角色') || action.includes('菜单') || action.includes('配置')) return '系统管理'
+  if (action.includes('封禁') || action.includes('解禁') || action.includes('解封') || action.includes('用户')) return '用户管理'
+  if (action.includes('导出') || action.includes('报表')) return '报表导出'
+  if (action.includes('歌') || action.includes('专辑') || action.includes('审核')) return '音乐管理'
+  if (action.includes('推荐')) return '推荐管理'
+  return '其他'
 }
 
 // ---------- 分页 / 排序 ----------
@@ -1034,6 +1070,8 @@ const routes: MockRoute[] = [
         user: toVoUser(user),
         permissions: permissionsOf(user),
         roles: user.roleCodes,
+        // 数据范围：多角色取最宽松（任一全部即全部）；前端仅用于展示提示，过滤由后端完成
+        dataScope: dataScopeOf(user),
       })
     },
   },
@@ -1442,6 +1480,294 @@ const routes: MockRoute[] = [
           progress: 100,
           // Mock 占位文件（dev server 提供）；真实环境为对象存储签名 URL
           fileUrl: `/mock-files/dashboard-report-${taskId}.csv`,
+          failureReason: null,
+        })
+      } else {
+        ok(ctx.res, { taskId, status: 'processing', progress, fileUrl: null, failureReason: null })
+      }
+    },
+  },
+
+  // ===== 数据分析：用户分析（契约见 src/api/modules/analytics/user.ts） =====
+  {
+    method: 'GET',
+    pattern: /^\/analytics\/user\/profile$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      const { end, spanDays } = resolveRangeQuery(ctx.query)
+      ok(
+        ctx.res,
+        buildUserProfile({
+          spanDays,
+          end: `${end.getFullYear()}-${pad2(end.getMonth() + 1)}-${pad2(end.getDate())}`,
+          category: ctx.query.get('category') ?? '',
+          userGroup: (ctx.query.get('userGroup') ?? 'all') as FunnelUserGroup,
+          // 数据范围权限：非"全部数据"范围的角色仅统计可见数据，前端标注"部分数据视图"
+          partialData: isPartialData(user),
+        }),
+      )
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/analytics\/user\/segments-compare$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      const { start, end, spanDays } = resolveRangeQuery(ctx.query)
+      const dayText = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+      ok(
+        ctx.res,
+        buildSegmentCompare({
+          spanDays,
+          start: dayText(start),
+          end: dayText(end),
+          partialData: isPartialData(user),
+        }),
+      )
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/analytics\/user\/segments-trend$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      const { start, end, spanDays } = resolveRangeQuery(ctx.query)
+      const dayText = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+      ok(
+        ctx.res,
+        buildSegmentTrend({
+          spanDays,
+          start: dayText(start),
+          end: dayText(end),
+          partialData: isPartialData(user),
+        }),
+      )
+    },
+  },
+
+  // ===== 数据分析：留存分析（契约见 src/api/modules/analytics/retention.ts） =====
+  {
+    method: 'GET',
+    pattern: /^\/analytics\/retention\/summary$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      // 概览取每个周期最新可计算 cohort，不随时间范围变化（口径见 definition）
+      ok(ctx.res, buildRetentionSummary())
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/analytics\/retention\/matrix$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      const { start, end, spanDays } = resolveRangeQuery(ctx.query)
+      const dayText = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+      ok(
+        ctx.res,
+        buildRetentionMatrix({
+          spanDays,
+          start: dayText(start),
+          end: dayText(end),
+          // 数据范围权限：非"全部数据"范围的角色仅统计可见数据，前端标注"部分数据视图"
+          partialData: isPartialData(user),
+        }),
+      )
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/analytics\/retention\/curve$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      const { start, end, spanDays } = resolveRangeQuery(ctx.query)
+      const dayText = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+      ok(
+        ctx.res,
+        buildRetentionCurve({
+          spanDays,
+          start: dayText(start),
+          end: dayText(end),
+          partialData: isPartialData(user),
+        }),
+      )
+    },
+  },
+
+  // ===== 数据分析：数据质量监控（契约见 src/api/modules/analytics/quality.ts） =====
+  {
+    method: 'GET',
+    pattern: /^\/analytics\/quality\/overview$/,
+    handler: (ctx) => {
+      if (!requireAuth(ctx)) return
+      ok(ctx.res, buildQualityOverview({ date: ctx.query.get('date') ?? '' }))
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/analytics\/quality\/trend$/,
+    handler: (ctx) => {
+      if (!requireAuth(ctx)) return
+      ok(
+        ctx.res,
+        buildQualityTrend({
+          date: ctx.query.get('date') ?? '',
+          days: Math.min(90, Math.max(7, Number(ctx.query.get('days') ?? 30))),
+        }),
+      )
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/analytics\/quality\/issues$/,
+    handler: (ctx) => {
+      if (!requireAuth(ctx)) return
+      const typeRaw = ctx.query.get('type') ?? 'all'
+      const type = (['missing', 'duplicate', 'abnormal', 'delayed'] as const).includes(
+        typeRaw as 'missing',
+      )
+        ? (typeRaw as 'missing' | 'duplicate' | 'abnormal' | 'delayed')
+        : 'all'
+      // 服务端分页 + 排序：复用通用工具，清单按检出时间等字段排序
+      const list = applySort(buildQualityIssues({ date: ctx.query.get('date') ?? '', type }), ctx.query.get('sortField'), ctx.query.get('sortOrder'))
+      ok(ctx.res, paginate(list, Number(ctx.query.get('pageNum') ?? 1), Number(ctx.query.get('pageSize') ?? 10)))
+    },
+  },
+
+  // ===== 数据分析：播放分析（契约见 src/api/modules/analytics/play.ts） =====
+  {
+    method: 'GET',
+    pattern: /^\/analytics\/play\/trend$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      const { start, end, spanDays } = resolveRangeQuery(ctx.query)
+      const dayText = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+      // 粒度白名单校验：非法取值回退 day（用户手动切换，不做自动推导）
+      const granularityRaw = ctx.query.get('granularity') ?? 'day'
+      const granularity = (['day', 'week', 'month'] as const).includes(granularityRaw as PlayGranularity)
+        ? (granularityRaw as PlayGranularity)
+        : 'day'
+      ok(
+        ctx.res,
+        buildPlayTrend({
+          spanDays,
+          start: dayText(start),
+          end: dayText(end),
+          granularity,
+          // 数据范围权限：非"全部数据"范围的角色仅统计可见数据，前端标注"部分数据视图"
+          partialData: isPartialData(user),
+        }),
+      )
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/analytics\/play\/distribution$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      const { spanDays } = resolveRangeQuery(ctx.query)
+      const dimensionRaw = ctx.query.get('dimension') ?? 'platform'
+      const dimension = (['platform', 'sourcePage', 'category'] as const).includes(
+        dimensionRaw as PlayDistributionDimension,
+      )
+        ? (dimensionRaw as PlayDistributionDimension)
+        : 'platform'
+      ok(
+        ctx.res,
+        buildPlayDistribution({ spanDays, dimension, partialData: isPartialData(user) }),
+      )
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/analytics\/play\/heatmap$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      ok(
+        ctx.res,
+        buildPlayHeatmap({
+          userGroup: (ctx.query.get('userGroup') ?? 'all') as FunnelUserGroup,
+          partialData: isPartialData(user),
+        }),
+      )
+    },
+  },
+
+  // ===== 数据分析：转化漏斗（契约见 src/api/modules/analytics/funnel.ts） =====
+  {
+    method: 'GET',
+    pattern: /^\/analytics\/funnel\/overview$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      const { end, spanDays } = resolveRangeQuery(ctx.query)
+      ok(
+        ctx.res,
+        buildFunnelOverview({
+          spanDays,
+          end: `${end.getFullYear()}-${pad2(end.getMonth() + 1)}-${pad2(end.getDate())}`,
+          category: ctx.query.get('category') ?? '',
+          userGroup: (ctx.query.get('userGroup') ?? 'all') as FunnelUserGroup,
+          sourcePage: (ctx.query.get('sourcePage') ?? 'all') as FunnelSourcePage,
+          // 数据范围权限：非"全部数据"范围的角色仅统计可见数据，前端标注"部分数据视图"
+          partialData: isPartialData(user),
+        }),
+      )
+    },
+  },
+  {
+    // 导出为异步任务：权限 analytics:export 由后端校验（前端隐藏按钮不等于权限安全）
+    method: 'POST',
+    pattern: /^\/analytics\/export$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      if (!hasPermission(user, 'analytics:export')) {
+        bizFail(ctx.res, 403, '没有导出报表的权限')
+        return
+      }
+      const taskId = `exp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+      exportTasks.set(taskId, { createdAt: Date.now(), operator: user.username })
+      // 审计日志：记录操作人、时间、筛选条件与数据范围（真实后端持久化，这里仅存内存）
+      exportAuditLogs.push({
+        operator: user.username,
+        time: new Date().toISOString(),
+        action: 'analytics:export',
+        params: { ...ctx.body },
+        result: 'submitted',
+      })
+      ok(ctx.res, { taskId })
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/analytics\/export\/([\w-]+)$/,
+    handler: (ctx) => {
+      if (!requireAuth(ctx)) return
+      const taskId = ctx.params[0] ?? ''
+      const task = exportTasks.get(taskId)
+      if (!task) {
+        bizFail(ctx.res, 404, '导出任务不存在')
+        return
+      }
+      // 模拟异步任务：约 4 秒完成，进度按已耗时计算
+      const elapsed = Date.now() - task.createdAt
+      const progress = Math.min(100, Math.floor((elapsed / 4000) * 100))
+      if (progress >= 100) {
+        ok(ctx.res, {
+          taskId,
+          status: 'success',
+          progress: 100,
+          // Mock 占位文件（dev server 提供）；真实环境为对象存储签名 URL
+          fileUrl: `/mock-files/analytics-funnel-${taskId}.csv`,
           failureReason: null,
         })
       } else {
@@ -6684,6 +7010,133 @@ const routes: MockRoute[] = [
     },
   },
 
+  // ===== 系统管理：操作日志 / 审计检索（契约见 src/api/modules/system/audit.ts） =====
+  // 统一日志视图：操作日志（userOpLogs，动作名）+ 审计日志（exportAuditLogs，权限编码 + 参数快照）
+  {
+    method: 'GET',
+    pattern: /^\/system\/audit\/logs$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      if (!hasPermission(user, 'system:audit:view')) {
+        bizFail(ctx.res, 403, '没有查看操作日志的权限')
+        return
+      }
+      const source = ctx.query.get('source') === 'audit' ? 'audit' : 'operation'
+      const operator = (ctx.query.get('operator') ?? '').trim()
+      const action = (ctx.query.get('action') ?? '').trim()
+      const module = (ctx.query.get('module') ?? '').trim()
+      const targetName = (ctx.query.get('targetName') ?? '').trim()
+      const result = ctx.query.get('result') ?? ''
+      const timeStart = ctx.query.get('timeStart') ?? ''
+      const timeEnd = ctx.query.get('timeEnd') ?? ''
+
+      const operationEntries = userOpLogs.map((log) => ({
+        id: `op-${log.id}`,
+        source: 'operation',
+        operator: log.operator,
+        action: log.action,
+        module: auditModuleOf(log.action),
+        targetName: log.userId ? `用户 #${log.userId}` : '—',
+        detail: log.reason ? `${log.detail}（原因：${log.reason}）` : log.detail,
+        params: '—',
+        result: log.result === '成功' ? 'success' : 'failed',
+        ip: '—',
+        time: log.time,
+      }))
+      const auditEntries = exportAuditLogs.map((log, index) => ({
+        id: `audit-${index}`,
+        source: 'audit',
+        operator: log.operator,
+        action: log.action,
+        module: auditModuleOf(log.action),
+        targetName: '—',
+        detail: log.result === 'submitted' ? '导出任务已提交' : `导出任务${log.result}`,
+        params: JSON.stringify(log.params),
+        result: log.result === 'submitted' ? 'success' : 'failed',
+        ip: '—',
+        time: log.time.replace('T', ' ').slice(0, 19),
+      }))
+
+      const keyword = (value: string, keyword: string) => !keyword || value.includes(keyword)
+      const timeOf = (value: string) => {
+        const parsed = Date.parse(value.replace(/-/g, '/'))
+        return Number.isNaN(parsed) ? 0 : parsed
+      }
+      const start = timeStart ? timeOf(timeStart) : 0
+      const end = timeEnd ? timeOf(timeEnd) : Number.MAX_SAFE_INTEGER
+
+      const merged = [...operationEntries, ...auditEntries]
+        .filter((item) => item.source === source)
+        .filter((item) => keyword(item.operator, operator))
+        .filter((item) => keyword(item.action, action))
+        .filter((item) => keyword(item.targetName, targetName))
+        .filter((item) => !module || item.module === module)
+        .filter((item) => !result || item.result === result)
+        .filter((item) => {
+          const time = timeOf(item.time)
+          return time >= start && time <= end
+        })
+        // 默认按时间倒序（最新在前）
+        .sort((a, b) => timeOf(b.time) - timeOf(a.time))
+
+      const sorted = applySort(merged, ctx.query.get('sortField'), ctx.query.get('sortOrder'))
+      ok(
+        ctx.res,
+        paginate(sorted, Number(ctx.query.get('pageNum') ?? 1), Number(ctx.query.get('pageSize') ?? 10)),
+      )
+    },
+  },
+  {
+    // 导出审计日志：异步任务；导出行为本身写审计（谁在什么时间导出了什么范围的日志）
+    method: 'POST',
+    pattern: /^\/system\/audit\/export$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      if (!hasPermission(user, 'system:audit:export')) {
+        bizFail(ctx.res, 403, '没有导出操作日志的权限')
+        return
+      }
+      const taskId = `exp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+      exportTasks.set(taskId, { createdAt: Date.now(), operator: user.username })
+      exportAuditLogs.push({
+        operator: user.username,
+        time: new Date().toISOString(),
+        action: 'system:audit:export',
+        params: { ...ctx.body },
+        result: 'submitted',
+      })
+      ok(ctx.res, { taskId })
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/system\/audit\/export\/([\w-]+)$/,
+    handler: (ctx) => {
+      if (!requireAuth(ctx)) return
+      const taskId = ctx.params[0] ?? ''
+      const task = exportTasks.get(taskId)
+      if (!task) {
+        bizFail(ctx.res, 404, '导出任务不存在')
+        return
+      }
+      const elapsed = Date.now() - task.createdAt
+      const progress = Math.min(100, Math.floor((elapsed / 4000) * 100))
+      if (progress >= 100) {
+        ok(ctx.res, {
+          taskId,
+          status: 'success',
+          progress: 100,
+          fileUrl: `/mock-files/system-audit-${taskId}.csv`,
+          failureReason: null,
+        })
+      } else {
+        ok(ctx.res, { taskId, status: 'processing', progress, fileUrl: null, failureReason: null })
+      }
+    },
+  },
+
   // ===== 系统管理：角色 =====
   {
     method: 'GET',
@@ -6719,6 +7172,15 @@ const routes: MockRoute[] = [
       const user = requireAuth(ctx)
       if (!user) return
       if (!hasPermission(user, 'system:role:add')) {
+        // 越权访问同样落操作审计（result=失败），便于事后追责
+        addUserOpLog({
+          userId: null,
+          operator: user.username,
+          action: '新增角色',
+          detail: `尝试新增角色「${String(ctx.body.name ?? '')}」，无 system:role:add 权限被拒绝`,
+          reason: '越权操作',
+          result: '失败',
+        })
         bizFail(ctx.res, 403, '没有新增角色的权限')
         return
       }
@@ -6727,16 +7189,26 @@ const routes: MockRoute[] = [
         bizFail(ctx.res, 409, `角色编码「${code}」已存在`)
         return
       }
+      const name = String(ctx.body.name ?? '')
       roles.push({
         id: nextId(roles),
-        name: String(ctx.body.name ?? ''),
+        name,
         code,
         sort: Number(ctx.body.sort ?? 0),
         status: Number(ctx.body.status ?? 1),
         dataScope: Number(ctx.body.dataScope ?? 1),
+        deptIds: (ctx.body.deptIds as number[]) ?? undefined,
         remark: String(ctx.body.remark ?? ''),
         menuIds: (ctx.body.menuIds as number[]) ?? [],
         createTime: new Date().toLocaleString('zh-CN', { hour12: false }).replace(/\//g, '-'),
+      })
+      addUserOpLog({
+        userId: null,
+        operator: user.username,
+        action: '新增角色',
+        detail: `新增角色「${name}」（编码 ${code}），数据范围 ${ctx.body.dataScope ?? 1}`,
+        reason: '角色管理',
+        result: '成功',
       })
       ok(ctx.res)
     },
@@ -6756,13 +7228,66 @@ const routes: MockRoute[] = [
         bizFail(ctx.res, 404, '角色不存在')
         return
       }
+      // 指定范围必须至少一个部门（前端已校验，此处二次校验）
+      const dataScope = Number(ctx.body.dataScope ?? role.dataScope)
+      const deptIds = (ctx.body.deptIds as number[] | undefined) ?? role.deptIds
+      if (dataScope === 5 && (!deptIds || deptIds.length === 0)) {
+        bizFail(ctx.res, 400, '指定范围至少勾选一个部门')
+        return
+      }
+      const scopeChanged = role.dataScope !== dataScope
       Object.assign(role, {
         name: String(ctx.body.name ?? role.name),
         sort: Number(ctx.body.sort ?? role.sort),
         status: Number(ctx.body.status ?? role.status),
-        dataScope: Number(ctx.body.dataScope ?? role.dataScope),
+        dataScope,
+        deptIds,
         remark: String(ctx.body.remark ?? ''),
         menuIds: (ctx.body.menuIds as number[]) ?? role.menuIds,
+      })
+      addUserOpLog({
+        userId: null,
+        operator: user.username,
+        action: '修改角色',
+        detail: scopeChanged
+          ? `修改角色「${role.name}」，数据范围 ${role.dataScope} → ${dataScope}${dataScope === 5 ? `（${(deptIds ?? []).length} 个部门）` : ''}`
+          : `修改角色「${role.name}」基本信息与菜单权限`,
+        reason: scopeChanged ? '数据范围调整' : '角色管理',
+        result: '成功',
+      })
+      ok(ctx.res)
+    },
+  },
+  {
+    // 启用/禁用角色：独立接口，权限同编辑；内置 admin 角色禁止禁用
+    method: 'PUT',
+    pattern: /^\/system\/roles\/(\d+)\/status$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      if (!hasPermission(user, 'system:role:edit')) {
+        bizFail(ctx.res, 403, '没有编辑角色的权限')
+        return
+      }
+      const role = findRole(Number(ctx.params[0]))
+      if (!role) {
+        bizFail(ctx.res, 404, '角色不存在')
+        return
+      }
+      const status = Number(ctx.body.status ?? role.status)
+      if (role.code === 'admin' && status !== 1) {
+        bizFail(ctx.res, 400, '内置超级管理员角色不允许禁用')
+        return
+      }
+      const changed = role.status !== status
+      role.status = status
+      addUserOpLog({
+        userId: null,
+        operator: user.username,
+        action: status === 1 ? '启用角色' : '禁用角色',
+        detail: `${status === 1 ? '启用' : '禁用'}角色「${role.name}」${changed ? '' : '（状态未变化）'}`,
+        reason: status === 1 ? '恢复角色' : '角色禁用',
+        result: '成功',
       })
       ok(ctx.res)
     },
@@ -6780,11 +7305,180 @@ const routes: MockRoute[] = [
       const ids = (ctx.query.get('ids') ?? '').split(',').map(Number)
       ids.forEach((id) => {
         const role = findRole(id)
-        if (role?.code === 'admin') return
+        if (!role || role.code === 'admin') return
         const index = roles.findIndex((item) => item.id === id)
-        if (index >= 0) roles.splice(index, 1)
+        if (index >= 0) {
+          roles.splice(index, 1)
+          addUserOpLog({
+            userId: null,
+            operator: user.username,
+            action: '删除角色',
+            detail: `删除角色「${role.name}」（编码 ${role.code}），关联成员失去该角色权限`,
+            reason: '角色下线',
+            result: '成功',
+          })
+        }
       })
       ok(ctx.res)
+    },
+  },
+
+  // ===== 系统管理：系统配置（契约见 src/api/modules/system/config.ts） =====
+
+  /** 配置项元信息：键/名称/类型/备注（默认值在 store.ts 的 systemConfig） */
+  const CONFIG_DEFS: Array<{
+    key: string
+    label: string
+    type: 'text' | 'number' | 'switch' | 'textarea'
+    remark?: string
+  }> = [
+    { key: 'site.name', label: '平台名称', type: 'text' },
+    { key: 'site.title', label: '后台标题', type: 'text' },
+    { key: 'site.description', label: '平台描述', type: 'textarea' },
+    { key: 'upload.maxSize', label: '上传大小上限', type: 'number', remark: 'MB' },
+    { key: 'upload.chunkThreshold', label: '分片上传阈值', type: 'number', remark: 'MB，超过后走分片上传' },
+    { key: 'upload.allowTypes', label: '允许的文件类型', type: 'text', remark: '逗号分隔扩展名' },
+    { key: 'maintain.enabled', label: '维护模式', type: 'switch', remark: '开启后用户端展示维护公告' },
+    { key: 'maintain.notice', label: '维护公告', type: 'textarea' },
+    { key: 'security.tokenExpireHours', label: '会话有效期', type: 'number', remark: '小时' },
+    { key: 'security.maxLoginFails', label: '登录失败锁定阈值', type: 'number', remark: '连续失败次数' },
+    { key: 'security.lockMinutes', label: '账号锁定时长', type: 'number', remark: '分钟' },
+  ]
+
+  /** 配置分组（页签顺序即展示顺序） */
+  const CONFIG_GROUP_KEYS: Array<{ key: string; label: string; keys: string[] }> = [
+    {
+      key: 'base',
+      label: '基础设置',
+      keys: ['site.name', 'site.title', 'site.description'],
+    },
+    {
+      key: 'upload',
+      label: '上传设置',
+      keys: ['upload.maxSize', 'upload.chunkThreshold', 'upload.allowTypes'],
+    },
+    {
+      key: 'maintain',
+      label: '维护设置',
+      keys: ['maintain.enabled', 'maintain.notice'],
+    },
+    {
+      key: 'security',
+      label: '登录安全',
+      keys: ['security.tokenExpireHours', 'security.maxLoginFails', 'security.lockMinutes'],
+    },
+  ]
+
+  /** 校验单个配置值：按类型校验格式，返回错误文案或 null */
+  function validateConfigValue(def: (typeof CONFIG_DEFS)[number], value: string): string | null {
+    if (def.type === 'number' && !/^\d+(\.\d+)?$/.test(value)) return `${def.label} 必须为非负数字`
+    if (def.type === 'switch' && !['0', '1'].includes(value)) return `${def.label} 取值仅允许 0/1`
+    if ((def.type === 'text' || def.type === 'textarea') && value.trim() === '') {
+      return `${def.label} 不能为空`
+    }
+    return null
+  }
+
+  {
+    method: 'GET',
+    pattern: /^\/system\/config$/,
+    handler: (ctx) => {
+      if (!requireAuth(ctx)) return
+      ok(
+        ctx.res,
+        CONFIG_GROUP_KEYS.map((group) => ({
+          key: group.key,
+          label: group.label,
+          items: group.keys
+            .map((key) => {
+              const def = CONFIG_DEFS.find((item) => item.key === key)
+              if (!def) return null
+              return { key: def.key, label: def.label, value: systemConfig[def.key] ?? '', type: def.type, remark: def.remark }
+            })
+            .filter((item) => item !== null),
+        })),
+      )
+    },
+  },
+  {
+    // 保存配置：仅提交有变化的键；写变更记录（前后值 diff）+ 操作日志
+    method: 'PUT',
+    pattern: /^\/system\/config$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      if (!hasPermission(user, 'system:config:edit')) {
+        addUserOpLog({
+          userId: null,
+          operator: user.username,
+          action: '修改系统配置',
+          detail: '尝试修改系统配置，无 system:config:edit 权限被拒绝',
+          reason: '越权操作',
+          result: '失败',
+        })
+        bizFail(ctx.res, 403, '没有修改系统配置的权限')
+        return
+      }
+      const changes = (ctx.body.changes as Array<{ key: string; value: string }>) ?? []
+      if (changes.length === 0) {
+        bizFail(ctx.res, 400, '没有需要保存的配置变更')
+        return
+      }
+      // 逐键校验：未知键 / 格式错误直接拒绝（前端已校验，此处二次校验）
+      for (const { key, value } of changes) {
+        const def = CONFIG_DEFS.find((item) => item.key === key)
+        if (!def) {
+          bizFail(ctx.res, 400, `未知的配置项：${key}`)
+          return
+        }
+        const error = validateConfigValue(def, String(value))
+        if (error) {
+          bizFail(ctx.res, 400, error)
+          return
+        }
+      }
+      // 应用变更并逐键生成变更记录（前后值 diff）
+      const changedKeys: string[] = []
+      changes.forEach(({ key, value }) => {
+        const oldValue = systemConfig[key] ?? ''
+        if (oldValue === value) return
+        const def = CONFIG_DEFS.find((item) => item.key === key)
+        systemConfig[key] = value
+        changedKeys.push(key)
+        addConfigChange({
+          operator: user.username,
+          key,
+          label: def?.label ?? key,
+          oldValue,
+          newValue: value,
+          time: nowText(),
+        })
+      })
+      if (changedKeys.length === 0) {
+        bizFail(ctx.res, 400, '配置内容无变化')
+        return
+      }
+      const maintainOn = changedKeys.includes('maintain.enabled') && systemConfig['maintain.enabled'] === '1'
+      addUserOpLog({
+        userId: null,
+        operator: user.username,
+        action: '修改系统配置',
+        detail: `修改 ${changedKeys.length} 项配置：${changedKeys.join('、')}${maintainOn ? '（含开启维护模式）' : ''}`,
+        reason: '系统配置调整',
+        result: '成功',
+      })
+      ok(ctx.res)
+    },
+  },
+  {
+    // 配置变更记录（进阶批次的"变更记录"Tab 数据源，先落接口）
+    method: 'GET',
+    pattern: /^\/system\/config\/changes$/,
+    handler: (ctx) => {
+      if (!requireAuth(ctx)) return
+      const pageNum = Number(ctx.query.get('pageNum') ?? 1)
+      const pageSize = Number(ctx.query.get('pageSize') ?? 10)
+      ok(ctx.res, paginate(configChanges, pageNum, pageSize))
     },
   },
 
