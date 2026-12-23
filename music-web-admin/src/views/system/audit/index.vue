@@ -125,7 +125,7 @@ import DataTable from '@/components/DataTable/index.vue'
 defineOptions({ name: 'SystemAudit' })
 
 // ---------- 检索条件：来源 + 多条件；时间范围默认近 7 天（闭区间到秒） ----------
-const query = reactive<AuditLogQuery>({
+const query = reactive<Omit<AuditLogQuery, 'pageNum' | 'pageSize'>>({
   source: 'operation' as AuditLogSource,
   operator: '',
   action: '',

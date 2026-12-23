@@ -15,11 +15,13 @@ import {
   platformUsers,
   roles,
   rolePermissions,
+  systemTasks,
   tokens,
   userOpLogs,
   userTasks,
   users,
   type MockPlatformUser,
+  type MockTaskRecord,
   type MockUser,
 } from './store'
 import { MUSIC_ARTISTS, musicSongs, type MusicSongRecord } from '../src/views/music/mock'
@@ -439,6 +441,24 @@ function dataScopeOf(user: MockUser): number {
   )
   if (scopes.includes(1)) return 1
   return scopes.length > 0 ? Math.min(...scopes) : 4
+}
+
+/**
+ * 任务中心出参：processing 状态按已耗时计算进度（约 4 秒完成），
+ * 到点后在读取时翻转为成功并补齐文件地址与完成时间（模拟异步任务的终态落库）
+ */
+function toVoTask(record: MockTaskRecord) {
+  if (record.status === 'processing' && record.processingSince) {
+    const progress = Math.min(100, Math.floor(((Date.now() - record.processingSince) / 4000) * 100))
+    if (progress >= 100) {
+      record.status = 'success'
+      record.processingSince = undefined
+      record.finishedAt = nowStamp()
+      record.fileUrl = record.fileUrl ?? `/mock-files/task-${record.taskId}.csv`
+    }
+    return { ...record, progress }
+  }
+  return { ...record, progress: record.status === 'success' ? 100 : 0 }
 }
 
 /** 日志动作 -> 业务模块（与前端 AUDIT_MODULE_OPTIONS 的筛选项保持一致） */
@@ -1028,6 +1048,61 @@ function applyCommentAction(
 }
 
 // ---------- 路由表 ----------
+// ===== 系统管理：系统配置（契约见 src/api/modules/system/config.ts） =====
+/** 配置项元信息：键/名称/类型/备注（默认值在 store.ts 的 systemConfig） */
+const CONFIG_DEFS: Array<{
+  key: string
+  label: string
+  type: 'text' | 'number' | 'switch' | 'textarea'
+  remark?: string
+}> = [
+  { key: 'site.name', label: '平台名称', type: 'text' },
+  { key: 'site.title', label: '后台标题', type: 'text' },
+  { key: 'site.description', label: '平台描述', type: 'textarea' },
+  { key: 'upload.maxSize', label: '上传大小上限', type: 'number', remark: 'MB' },
+  { key: 'upload.chunkThreshold', label: '分片上传阈值', type: 'number', remark: 'MB，超过后走分片上传' },
+  { key: 'upload.allowTypes', label: '允许的文件类型', type: 'text', remark: '逗号分隔扩展名' },
+  { key: 'maintain.enabled', label: '维护模式', type: 'switch', remark: '开启后用户端展示维护公告' },
+  { key: 'maintain.notice', label: '维护公告', type: 'textarea' },
+  { key: 'security.tokenExpireHours', label: '会话有效期', type: 'number', remark: '小时' },
+  { key: 'security.maxLoginFails', label: '登录失败锁定阈值', type: 'number', remark: '连续失败次数' },
+  { key: 'security.lockMinutes', label: '账号锁定时长', type: 'number', remark: '分钟' },
+]
+
+/** 配置分组（页签顺序即展示顺序） */
+const CONFIG_GROUP_KEYS: Array<{ key: string; label: string; keys: string[] }> = [
+  {
+    key: 'base',
+    label: '基础设置',
+    keys: ['site.name', 'site.title', 'site.description'],
+  },
+  {
+    key: 'upload',
+    label: '上传设置',
+    keys: ['upload.maxSize', 'upload.chunkThreshold', 'upload.allowTypes'],
+  },
+  {
+    key: 'maintain',
+    label: '维护设置',
+    keys: ['maintain.enabled', 'maintain.notice'],
+  },
+  {
+    key: 'security',
+    label: '登录安全',
+    keys: ['security.tokenExpireHours', 'security.maxLoginFails', 'security.lockMinutes'],
+  },
+]
+
+/** 校验单个配置值：按类型校验格式，返回错误文案或 null */
+function validateConfigValue(def: (typeof CONFIG_DEFS)[number], value: string): string | null {
+  if (def.type === 'number' && !/^\d+(\.\d+)?$/.test(value)) return `${def.label} 必须为非负数字`
+  if (def.type === 'switch' && !['0', '1'].includes(value)) return `${def.label} 取值仅允许 0/1`
+  if ((def.type === 'text' || def.type === 'textarea') && value.trim() === '') {
+    return `${def.label} 不能为空`
+  }
+  return null
+}
+
 const routes: MockRoute[] = [
   // ===== 认证 =====
   {
@@ -1448,6 +1523,20 @@ const routes: MockRoute[] = [
       }
       const taskId = `exp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
       exportTasks.set(taskId, { createdAt: Date.now(), operator: user.username })
+      // 任务中心登记：进行中与历史列表共用同一份记录
+      systemTasks.unshift({
+        taskId,
+        type: 'export',
+        name: '数据总览报表导出',
+        status: 'processing',
+        processingSince: Date.now(),
+        fileUrl: null,
+        failureReason: null,
+        retryLeft: 1,
+        operator: user.username,
+        createdAt: nowStamp(),
+        finishedAt: null,
+      })
       // 审计日志：记录操作人、时间、筛选条件与数据范围（真实后端持久化，这里仅存内存）
       exportAuditLogs.push({
         operator: user.username,
@@ -1736,6 +1825,20 @@ const routes: MockRoute[] = [
       }
       const taskId = `exp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
       exportTasks.set(taskId, { createdAt: Date.now(), operator: user.username })
+      // 任务中心登记：进行中与历史列表共用同一份记录（报表名取 reportKey 便于区分来源）
+      systemTasks.unshift({
+        taskId,
+        type: 'export',
+        name: `报表导出（${String(ctx.body.reportKey ?? 'analytics')}）`,
+        status: 'processing',
+        processingSince: Date.now(),
+        fileUrl: null,
+        failureReason: null,
+        retryLeft: 1,
+        operator: user.username,
+        createdAt: nowStamp(),
+        finishedAt: null,
+      })
       // 审计日志：记录操作人、时间、筛选条件与数据范围（真实后端持久化，这里仅存内存）
       exportAuditLogs.push({
         operator: user.username,
@@ -7137,6 +7240,100 @@ const routes: MockRoute[] = [
     },
   },
 
+  // ===== 系统管理：任务中心（契约见 src/api/modules/system/task.ts） =====
+  {
+    // 任务历史列表：状态/类型筛选 + 服务端分页；processing 任务的实时进度以详情轮询为准
+    method: 'GET',
+    pattern: /^\/system\/tasks$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      const statusRaw = ctx.query.get('status') ?? ''
+      const typeRaw = ctx.query.get('type') ?? ''
+      let list = systemTasks.filter(
+        (task) =>
+          (!statusRaw || task.status === statusRaw) && (!typeRaw || task.type === typeRaw),
+      )
+      // 最新任务在前（createdAt 为 YYYY-MM-DD HH:mm:ss，可直接字典序比较）
+      list = [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      ok(ctx.res, paginate(list.map(toVoTask), Number(ctx.query.get('pageNum') ?? 1), Number(ctx.query.get('pageSize') ?? 10)))
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/system\/tasks\/([\w-]+)$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      const record = systemTasks.find((task) => task.taskId === ctx.params[0])
+      if (!record) {
+        bizFail(ctx.res, 404, '任务不存在')
+        return
+      }
+      ok(ctx.res, toVoTask(record))
+    },
+  },
+  {
+    // 失败重试：后端校验归属人（或管理员权限）与剩余次数，重新入队并递减 retryLeft
+    method: 'POST',
+    pattern: /^\/system\/tasks\/([\w-]+)\/retry$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      const record = systemTasks.find((task) => task.taskId === ctx.params[0])
+      if (!record) {
+        bizFail(ctx.res, 404, '任务不存在')
+        return
+      }
+      if (record.operator !== user.username && !hasPermission(user, 'system:task:retry')) {
+        bizFail(ctx.res, 403, '只能重试本人提交的任务')
+        return
+      }
+      if (record.status !== 'failed') {
+        bizFail(ctx.res, 400, '仅失败的任务可以重试')
+        return
+      }
+      if (record.retryLeft <= 0) {
+        bizFail(ctx.res, 400, '该任务已无重试次数')
+        return
+      }
+      record.retryLeft -= 1
+      record.status = 'processing'
+      record.processingSince = Date.now()
+      record.failureReason = null
+      record.finishedAt = null
+      addUserOpLog({
+        userId: null,
+        operator: user.username,
+        action: '重试任务',
+        detail: `重试任务「${record.name}」（${record.taskId}），剩余次数 ${record.retryLeft}`,
+        reason: '任务重试',
+        result: '成功',
+      })
+      ok(ctx.res)
+    },
+  },
+  {
+    // 下载链接续期：对成功任务换取新的签名 URL（旧链接过期场景）
+    method: 'POST',
+    pattern: /^\/system\/tasks\/([\w-]+)\/refresh$/,
+    handler: (ctx) => {
+      const user = requireAuth(ctx)
+      if (!user) return
+      const record = systemTasks.find((task) => task.taskId === ctx.params[0])
+      if (!record) {
+        bizFail(ctx.res, 404, '任务不存在')
+        return
+      }
+      if (record.status !== 'success' || !record.fileUrl) {
+        bizFail(ctx.res, 400, '仅成功的任务可以续期下载链接')
+        return
+      }
+      const sep = record.fileUrl.includes('?') ? '&' : '?'
+      ok(ctx.res, { fileUrl: `${record.fileUrl}${sep}renew=${Date.now()}` })
+    },
+  },
+
   // ===== 系统管理：角色 =====
   {
     method: 'GET',
@@ -7324,60 +7521,7 @@ const routes: MockRoute[] = [
   },
 
   // ===== 系统管理：系统配置（契约见 src/api/modules/system/config.ts） =====
-
-  /** 配置项元信息：键/名称/类型/备注（默认值在 store.ts 的 systemConfig） */
-  const CONFIG_DEFS: Array<{
-    key: string
-    label: string
-    type: 'text' | 'number' | 'switch' | 'textarea'
-    remark?: string
-  }> = [
-    { key: 'site.name', label: '平台名称', type: 'text' },
-    { key: 'site.title', label: '后台标题', type: 'text' },
-    { key: 'site.description', label: '平台描述', type: 'textarea' },
-    { key: 'upload.maxSize', label: '上传大小上限', type: 'number', remark: 'MB' },
-    { key: 'upload.chunkThreshold', label: '分片上传阈值', type: 'number', remark: 'MB，超过后走分片上传' },
-    { key: 'upload.allowTypes', label: '允许的文件类型', type: 'text', remark: '逗号分隔扩展名' },
-    { key: 'maintain.enabled', label: '维护模式', type: 'switch', remark: '开启后用户端展示维护公告' },
-    { key: 'maintain.notice', label: '维护公告', type: 'textarea' },
-    { key: 'security.tokenExpireHours', label: '会话有效期', type: 'number', remark: '小时' },
-    { key: 'security.maxLoginFails', label: '登录失败锁定阈值', type: 'number', remark: '连续失败次数' },
-    { key: 'security.lockMinutes', label: '账号锁定时长', type: 'number', remark: '分钟' },
-  ]
-
-  /** 配置分组（页签顺序即展示顺序） */
-  const CONFIG_GROUP_KEYS: Array<{ key: string; label: string; keys: string[] }> = [
-    {
-      key: 'base',
-      label: '基础设置',
-      keys: ['site.name', 'site.title', 'site.description'],
-    },
-    {
-      key: 'upload',
-      label: '上传设置',
-      keys: ['upload.maxSize', 'upload.chunkThreshold', 'upload.allowTypes'],
-    },
-    {
-      key: 'maintain',
-      label: '维护设置',
-      keys: ['maintain.enabled', 'maintain.notice'],
-    },
-    {
-      key: 'security',
-      label: '登录安全',
-      keys: ['security.tokenExpireHours', 'security.maxLoginFails', 'security.lockMinutes'],
-    },
-  ]
-
-  /** 校验单个配置值：按类型校验格式，返回错误文案或 null */
-  function validateConfigValue(def: (typeof CONFIG_DEFS)[number], value: string): string | null {
-    if (def.type === 'number' && !/^\d+(\.\d+)?$/.test(value)) return `${def.label} 必须为非负数字`
-    if (def.type === 'switch' && !['0', '1'].includes(value)) return `${def.label} 取值仅允许 0/1`
-    if ((def.type === 'text' || def.type === 'textarea') && value.trim() === '') {
-      return `${def.label} 不能为空`
-    }
-    return null
-  }
+  // 注：CONFIG_DEFS / CONFIG_GROUP_KEYS / validateConfigValue 在路由数组之前声明（模块作用域）
 
   {
     method: 'GET',
@@ -7479,6 +7623,26 @@ const routes: MockRoute[] = [
       const pageNum = Number(ctx.query.get('pageNum') ?? 1)
       const pageSize = Number(ctx.query.get('pageSize') ?? 10)
       ok(ctx.res, paginate(configChanges, pageNum, pageSize))
+    },
+  },
+
+  // ===== 系统管理：系统健康（契约见 src/api/modules/system/health.ts） =====
+  {
+    method: 'GET',
+    pattern: /^\/system\/health$/,
+    handler: (ctx) => {
+      if (!requireAuth(ctx)) return
+      const now = nowText()
+      // 静态演示快照：刻意覆盖三种状态（正常/警告/异常）用于展示高亮规则
+      ok(ctx.res, {
+        items: [
+          { key: 'api', label: '接口异常', status: 'ok', detail: '近 5 分钟 5xx 率 0.3%（阈值 1%）', checkedAt: now },
+          { key: 'mq', label: '消息积压', status: 'warn', detail: '积压 1.2w 条（埋点上报队列），消费速率 800 条/分钟', checkedAt: now },
+          { key: 'storage', label: '存储空间', status: 'ok', detail: '磁盘使用 67%（MinIO / MySQL）', checkedAt: now },
+          { key: 'jobs', label: '关键任务', status: 'error', detail: '留存日表延迟 2.3 小时未产出（预计 06:00）', checkedAt: now },
+        ],
+        updateTime: now,
+      })
     },
   },
 

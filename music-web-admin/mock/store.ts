@@ -368,6 +368,20 @@ export const menus: MockMenu[] = [
     keepAlive: false,
   },
   {
+    // 系统健康：运维快照（接口异常/消息积压/存储/关键任务），仅 admin 可见（演示菜单级 RBAC）
+    id: 244,
+    parentId: 200,
+    name: 'SystemHealth',
+    path: 'health',
+    component: 'system/health/index',
+    title: '系统健康',
+    icon: 'Warning',
+    sort: 6,
+    type: 'menu',
+    visible: true,
+    keepAlive: true,
+  },
+  {
     // 用户管理：平台 C 端用户（账号治理 / 风险 / 分群 / 合规）
     id: 250,
     parentId: 0,
@@ -530,6 +544,30 @@ export const menus: MockMenu[] = [
     keepAlive: true,
   },
   {
+    id: 560,
+    parentId: 200,
+    name: 'SystemTask',
+    path: 'task',
+    component: 'system/task/index',
+    title: '任务中心',
+    icon: 'List',
+    sort: 4,
+    type: 'menu',
+    visible: true,
+    keepAlive: true,
+  },
+  {
+    id: 561,
+    parentId: 560,
+    name: 'SystemTaskRetry',
+    title: '重试任务',
+    sort: 1,
+    type: 'button',
+    permission: 'system:task:retry',
+    visible: true,
+    keepAlive: false,
+  },
+  {
     id: 300,
     parentId: 0,
     name: 'UploadExample',
@@ -559,9 +597,9 @@ export const menus: MockMenu[] = [
 
 // ---------- 角色 ----------
 const allMenuIds = [
-  100, 200, 210, 211, 212, 213, 220, 221, 222, 223, 230, 231, 232, 233, 250, 251, 252, 253, 254,
-  255, 300, 350, 360, 370, 380, 390, 400, 420, 500, 510, 511, 520, 530, 540, 550, 240, 241, 242,
-  243,
+  100, 200, 210, 211, 212, 213, 220, 221, 222, 223, 230, 231, 232, 233, 240, 241, 242, 243, 250,
+  251, 252, 253, 254, 255, 300, 350, 360, 370, 380, 390, 400, 420, 500, 510, 511, 520, 530, 540,
+  550, 560, 561, 244,
 ]
 
 export const roles: MockRole[] = [
@@ -585,7 +623,8 @@ export const roles: MockRole[] = [
     dataScope: 3,
     remark: '可查看用户，无增删改权限',
     // 数据分析：各分析页仅可查看（510/520/530/540/550）；导出（analytics:export）未分配，按钮级权限演示
-    menuIds: [100, 210, 250, 251, 252, 253, 254, 255, 300, 350, 360, 370, 380, 390, 400, 420, 510, 520, 530, 540, 550],
+    // 任务中心（560）仅可查看；重试（system:task:retry）未分配，按钮级权限演示（本人任务后端仍允许重试）
+    menuIds: [100, 210, 250, 251, 252, 253, 254, 255, 300, 350, 360, 370, 380, 390, 400, 420, 510, 520, 530, 540, 550, 560],
     createTime: '2026-01-02 10:00:00',
   },
 ]
@@ -1216,6 +1255,88 @@ export function addUserOpLog(entry: {
     ...entry,
   })
 }
+
+// ---------- 系统任务（任务中心） ----------
+// 各模块的异步任务（导出/导入/批量审核/数据统计）统一登记到这里；
+// processing 状态读取时按已耗时计算进度（约 4 秒完成），与 /dashboard/export、/analytics/export 的模拟节奏一致
+export interface MockTaskRecord {
+  taskId: string
+  type: 'export' | 'import' | 'audit' | 'report'
+  name: string
+  status: 'pending' | 'processing' | 'success' | 'failed'
+  /** processing 起始时间戳（毫秒）：缺省视为已完成态 */
+  processingSince?: number
+  fileUrl: string | null
+  failureReason: string | null
+  /** 剩余可重试次数：0 表示不可重试 */
+  retryLeft: number
+  operator: string
+  createdAt: string
+  finishedAt: string | null
+}
+
+export const systemTasks: MockTaskRecord[] = [
+  {
+    taskId: 'task-import-2602',
+    type: 'import',
+    name: '歌曲批量导入（2月批次）',
+    status: 'success',
+    fileUrl: '/mock-files/import-result-task-import-2602.xlsx',
+    failureReason: null,
+    retryLeft: 1,
+    operator: 'admin',
+    createdAt: '2026-02-10 09:12:00',
+    finishedAt: '2026-02-10 09:13:05',
+  },
+  {
+    taskId: 'task-audit-2518',
+    type: 'audit',
+    name: '评论批量审核（举报队列）',
+    status: 'failed',
+    fileUrl: null,
+    failureReason: '3 条评论已被删除，无法批量通过；其余 47 条已处理',
+    retryLeft: 2,
+    operator: 'editor',
+    createdAt: '2026-02-09 15:40:00',
+    finishedAt: '2026-02-09 15:40:32',
+  },
+  {
+    taskId: 'task-report-2501',
+    type: 'report',
+    name: '用户行为月度统计（1月）',
+    status: 'failed',
+    fileUrl: null,
+    failureReason: '统计服务超时，请稍后重试',
+    retryLeft: 1,
+    operator: 'admin',
+    createdAt: '2026-02-02 08:00:00',
+    finishedAt: '2026-02-02 08:02:10',
+  },
+  {
+    taskId: 'task-export-2412',
+    type: 'export',
+    name: '转化漏斗报表导出（1月）',
+    status: 'success',
+    fileUrl: '/mock-files/analytics-funnel-task-export-2412.csv',
+    failureReason: null,
+    retryLeft: 1,
+    operator: 'admin',
+    createdAt: '2026-01-28 17:20:00',
+    finishedAt: '2026-01-28 17:20:08',
+  },
+  {
+    taskId: 'task-audit-2405',
+    type: 'audit',
+    name: '歌单批量审核（待审队列）',
+    status: 'success',
+    fileUrl: '/mock-files/audit-result-task-audit-2405.xlsx',
+    failureReason: null,
+    retryLeft: 2,
+    operator: 'editor',
+    createdAt: '2026-01-25 10:05:00',
+    finishedAt: '2026-01-25 10:07:42',
+  },
+]
 
 /** 用户域异步任务（批量操作 / 导出）：taskId -> 任务态 */
 export interface MockUserTask {
